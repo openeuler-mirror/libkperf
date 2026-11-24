@@ -54,7 +54,10 @@ int KUNPENG_PMU::PerfEvt::Disable()
 
 int KUNPENG_PMU::PerfEvt::Close()
 {
-    close(this->fd);
+    if (this->fd >= 0) {
+        close(this->fd);
+        this->fd = -1;
+    }
     return SUCCESS;
 }
 

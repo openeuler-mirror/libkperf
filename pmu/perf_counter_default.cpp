@@ -440,9 +440,13 @@ int KUNPENG_PMU::PerfCounterDefault::Close()
 {
     if (this->countMmap && this->countMmap->base && this->countMmap->base != MAP_FAILED) {
         munmap(this->countMmap->base, COUNT_PAGE_SIZE);
+        // Close must be idempotent: a second Close on the same counter would
+        // otherwise munmap an address that malloc may have already reused.
+        this->countMmap->base = nullptr;
     }
-    if (this->fd > 0) {
+    if (this->fd >= 0) {
         close(this->fd);
+        this->fd = -1;
     }
     return SUCCESS;
 }
