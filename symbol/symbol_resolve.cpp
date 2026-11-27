@@ -217,13 +217,13 @@ namespace {
         }
     }
 
-    static inline std::string HashStr(unsigned long* stack, int nr)
+    static inline uint64_t HashStack(unsigned long* stack, int nr)
     {
-        std::string str = {};
+        uint64_t h = 0;
         for (int k = 0; k < nr; k++) {
-            str += std::to_string(stack[k]);
+            h = h * 131 + stack[k];
         }
-        return str;
+        return h;
     }
 
     static inline bool CheckColonSuffix(const std::string& str)
@@ -595,12 +595,27 @@ std::shared_ptr<ModuleMap> SymbolResolve::AddrToModule(
 
 struct Stack* SymbolResolve::StackToHash(int pid, unsigned long* stack, int nr)
 {
-    if (this->stackMap.find(pid) == this->stackMap.end()) {
+    auto stackPidIt = this->stackMap.find(pid);
+    if (stackPidIt == this->stackMap.end()) {
         this->stackMap[pid] = {};
+        stackPidIt = this->stackMap.find(pid);
     }
-    std::string stackId = HashStr(stack, nr);
-    if (this->stackMap.at(pid).find(stackId) != this->stackMap.at(pid).end()) {
-        return this->stackMap.at(pid).at(stackId);
+    auto& stackMapRef = stackPidIt->second;
+    uint64_t stackId = HashStack(stack, nr);
+    auto stackIt = stackMapRef.find(stackId);
+    if (stackIt != stackMapRef.end()) {
+        struct Stack* p = stackIt->second;
+        int i = nr - 1;
+        while(p && i >=0) {
+            if (p->symbol->addr != stack[i]) {
+                break;
+            }
+            p = p->next;
+            i--;
+        }
+        if (p == nullptr && i < 0) {
+            return stackIt->second; 
+        }
     }
 
     struct Stack* head = nullptr;
@@ -616,9 +631,7 @@ struct Stack* SymbolResolve::StackToHash(int pid, unsigned long* stack, int nr)
         AddDoubleLinkedTail<struct Stack>(&head, &current);
     }
 
-    if (this->stackMap.at(pid).find(stackId) == this->stackMap.at(pid).end()) {
-        this->stackMap.at(pid)[stackId] = head;
-    }
+    stackMapRef[stackId] = head;
     pcerr::New(0, "success");
     return head;
 }
@@ -645,18 +658,22 @@ char* SymbolResolve::GetCharFromStr(const std::string& str)
 
 struct Symbol* SymbolResolve::MapUserAddr(int pid, unsigned long addr)
 {
-    if (this->moduleMap.find(pid) == this->moduleMap.end()) {
+    auto moduleIt = this->moduleMap.find(pid);
+    if (moduleIt == this->moduleMap.end()) {
         pcerr::New(LIBSYM_ERR_NOT_FIND_PID, "The libsym process ID " + std::to_string(pid) + " cannot be found.");
         return nullptr;
     }
 
     symSafeHandler.tryLock(pid);
-    if (this->symbolMap.find(pid) == this->symbolMap.end()) {
+    auto symPidIt = this->symbolMap.find(pid);
+    if (symPidIt == this->symbolMap.end()) {
         this->symbolMap[pid] = {};
+        symPidIt = this->symbolMap.find(pid);
     }
     symSafeHandler.releaseLock(pid);
-    auto it = this->symbolMap.at(pid).find(addr);
-    if (it != this->symbolMap.at(pid).end()) {
+    auto& symMap = symPidIt->second;
+    auto it = symMap.find(addr);
+    if (it != symMap.end()) {
         return it->second;
     }
 
@@ -673,13 +690,13 @@ struct Symbol* SymbolResolve::MapUserAddr(int pid, unsigned long addr)
             symbol->mangleName = GetCharFromStr(entry.symbolName);
             symbol->fileName = GetCharFromStr(entry.fileName);
             symbol->lineNum = entry.line;
-            this->symbolMap.at(pid).insert({addr, symbol});
+            symMap.insert({addr, symbol});
             pcerr::New(0, "success");
             return symbol;
         }
     }
 
-    std::shared_ptr<ModuleMap> module = this->AddrToModule(this->moduleMap.at(pid), addr);
+    std::shared_ptr<ModuleMap> module = this->AddrToModule(moduleIt->second, addr);
     if (!module) {
         return nullptr;
     }
@@ -755,7 +772,7 @@ struct Symbol* SymbolResolve::MapUserAddr(int pid, unsigned long addr)
     }
 #endif
     symbol->codeMapAddr = addrToSearch;
-    this->symbolMap.at(pid).insert({addr, symbol});
+    symMap.insert({addr, symbol});
     pcerr::New(0, "success");
     return symbol;
 }

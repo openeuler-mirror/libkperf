@@ -117,8 +117,8 @@ namespace KUNPENG_SYM {
         unsigned long GetLoadBiasImpl(off_t fileOffset);
         int CheckElfHeader();
         ElfHdr* elfHdr = nullptr;
-        void* base;
-        size_t lim;
+        void* base = nullptr;
+        size_t lim = 0;
         std::string filePath;
     };
 
@@ -141,7 +141,7 @@ namespace KUNPENG_SYM {
 
     using SYMBOL_MAP = std::unordered_map<pid_t, std::unordered_map<__u64, struct Symbol *>>;
     using SYMBOL_UNMAP = std::vector<Symbol*>;
-    using STACK_MAP = std::unordered_map<pid_t, std::unordered_map<std::string, struct Stack*>>;
+    using STACK_MAP = std::unordered_map<pid_t, std::unordered_map<uint64_t, struct Stack*>>;
     using MODULE_MAP = std::unordered_map<pid_t, std::vector<std::shared_ptr<ModuleMap>>>;
 #ifndef ELF_LLVM
     using ELF_MAP = std::unordered_map<std::string, ParserElf>;
