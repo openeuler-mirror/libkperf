@@ -145,9 +145,13 @@ int KUNPENG_PMU::PerfSampler::Close()
 {
     if (this->sampleMmap && this->sampleMmap->base && this->sampleMmap->base != MAP_FAILED) {
         munmap(this->sampleMmap->base, this->sampleMmap->mask + 1 + SAMPLE_PAGE_SIZE);
+        // Close must be idempotent: a second Close on the same sampler would
+        // otherwise munmap an address that malloc may have already reused.
+        this->sampleMmap->base = nullptr;
     }
-    if (this->fd > 0) {
+    if (this->fd >= 0) {
         close(this->fd);
+        this->fd = -1;
     }
     return SUCCESS;
 }

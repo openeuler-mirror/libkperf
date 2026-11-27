@@ -497,8 +497,5 @@ int KUNPENG_PMU::PerfCounterBpf::Reset()
 
 int KUNPENG_PMU::PerfCounterBpf::Close()
 {
-    if (this->fd > 0) {
-        close(this->fd);
-    }
-    return SUCCESS;
+    return PerfEvt::Close();
 }
