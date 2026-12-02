@@ -7,6 +7,7 @@
 
 struct BwContext;
 struct CollectionTiming;
+struct FuncBwStat;
 
 struct ArgsContext {
     int pid = -1;
@@ -19,6 +20,8 @@ struct ArgsContext {
     unsigned long minLatency = 0;
     int topN = 20;
     bool debug = false;
+    bool instructionLevel = false;
+    bool showSource = false;
     bool isLaunch = false;
     bool systemWide = false;
     int fd[2] = {-1, -1};
@@ -28,6 +31,8 @@ struct ArgsContext {
 
 bool ParseArgs(int argc, char** argv, ArgsContext& act);
 void PrintHelp();
+void PrintInstructionTable(const std::vector<FuncBwStat>& stats, bool calibrated,
+                           double durationSec, int topN, bool showSource);
 void PrintSummary(BwContext& ctx, bool ddrcOpened, bool pcieOpened,
                   const CollectionTiming& timing, const ArgsContext& act);
 int ddr_bw_run(int argc, char** argv);
