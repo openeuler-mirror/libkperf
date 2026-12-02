@@ -126,6 +126,7 @@ def print_hotspot_graph(hotspot_data):
 
 
 def blocked_sample(pid, interval, count, blockedSample):
+    global g_total_period
     if blockedSample == True:
         evtList = []
     else:
