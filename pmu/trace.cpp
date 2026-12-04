@@ -1165,6 +1165,10 @@ int UTraceOpen(struct UTraceAttr *attr)
     bool hasJavaSymbols = !split.javaSymSrc.empty();
     bool hasJavaInclude = !filter.javaIncludes.empty();
     bool hasVtStage = attr->vtStage != 0;
+    std::string traceLogSessionId = TimestampSuffix();
+    TraceLog(MakeLogMessage("\n======================================= [trace-session] START id=",
+        traceLogSessionId, " =======================================\n"));
+    TraceLog("[trace] UTraceOpen target pid=" + std::to_string(attr->pidList[0]) + "\n");
     TraceLog(MakeLogMessage("[trace] java trace request: javaSymbols=", hasJavaSymbols ? "true" : "false",
         ", javaInclude=", hasJavaInclude ? "true" : "false", ", vtStage=", hasVtStage ? "true" : "false", "\n"));
     // Any of the three asks for Java-side instrumentation, which only a JVM target can provide.
@@ -1174,7 +1178,9 @@ int UTraceOpen(struct UTraceAttr *attr)
                  "virtual thread stages are only collected for JVM targets\n");
     }
     if (hasJavaSymbols && !hasJavaTrace) {
-        pcerr::New(LIBPERF_ERR_UTRACE_JAVA_PROCESS_FAILED, "Java symbols were requested, but target process is not a JVM");
+        pcerr::New(LIBPERF_ERR_UTRACE_JAVA_PROCESS_FAILED,
+            "Java symbols were requested, but target process is not a JVM");
+        WriteTraceLogSessionEnd(traceLogSessionId, -1, "open_failed");
         return -1;
     }
     if (!hasJavaTrace) {
@@ -1185,13 +1191,10 @@ int UTraceOpen(struct UTraceAttr *attr)
     bool hasKernelTrace = !symbols.kernelFunctions.empty() || !filter.kernelIncludes.empty();
     if (!hasUserTrace && !hasKernelTrace) {
         pcerr::New(LIBPERF_ERR_INVALID_TRACE_CONF, "UTraceAttr symSrc has no symbols allowed by trace_filter.conf");
+        WriteTraceLogSessionEnd(traceLogSessionId, -1, "open_failed");
         return -1;
     }
 
-    std::string traceLogSessionId = TimestampSuffix();
-    TraceLog(MakeLogMessage("\n======================================= [trace-session] START id=",
-        traceLogSessionId, " =======================================\n"));
-    TraceLog("[trace] UTraceOpen target pid=" + std::to_string(attr->pidList[0]) + "\n");
     for (const std::string &diagnostic : symbols.nativeDiagnostics) {
         TraceLog(diagnostic);
     }
