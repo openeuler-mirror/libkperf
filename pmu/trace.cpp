@@ -348,13 +348,69 @@ static size_t AppendConfiguredNativeSymbols(UTraceSymbolSplit &split,
     return appended;
 }
 
-static void AppendKernelTraceData(KernelUTraceBlock &block, const KernelTraceData *data, int len)
+// KernelTraceManager supplies a timestamp-ordered, paired stream. Select complete
+// calls intersecting the window and their observed complete children.
+static std::vector<bool> SelectKernelTraceWindow(const KernelTraceData *data, int len,
+    int64_t windowStartNs, int64_t windowEndNs)
+{
+    if (data == nullptr || len <= 0) {
+        return {};
+    }
+    std::vector<bool> keep(static_cast<size_t>(len), false);
+    std::vector<bool> paired(static_cast<size_t>(len), false);
+    std::unordered_map<int, std::vector<int>> stacksByTid;
+    const bool hasWindow = windowStartNs > 0 && windowEndNs >= windowStartNs;
+    for (int i = 0; i < len; ++i) {
+        auto &stack = stacksByTid[data[i].tid];
+        if (!data[i].isRet) {
+            stack.push_back(i);
+            continue;
+        }
+        if (stack.empty() || data[stack.back()].address != data[i].address) {
+            continue;
+        }
+        int entry = stack.back();
+        stack.pop_back();
+        paired[entry] = true;
+        paired[i] = true;
+        if (!hasWindow || (data[entry].timestamp <= windowEndNs && data[i].timestamp >= windowStartNs)) {
+            keep[entry] = true;
+            keep[i] = true;
+        }
+    }
+    // A retained parent carries its full observed subtree, even when a child is
+    // wholly outside the logical window. Otherwise self-time would be inflated.
+    std::unordered_map<int, unsigned> retainedDepthByTid;
+    for (int i = 0; i < len; ++i) {
+        if (!paired[i]) {
+            continue;
+        }
+        unsigned &depth = retainedDepthByTid[data[i].tid];
+        if (!data[i].isRet) {
+            keep[i] = keep[i] || depth != 0;
+            if (keep[i]) {
+                ++depth;
+            }
+        } else if (depth != 0) {
+            keep[i] = true;
+            --depth;
+        }
+    }
+    return keep;
+}
+
+static void AppendKernelTraceData(KernelUTraceBlock &block, const KernelTraceData *data, int len,
+    int64_t windowStartNs, int64_t windowEndNs)
 {
     if (data == nullptr || len <= 0) {
         return;
     }
+    const std::vector<bool> keep = SelectKernelTraceWindow(data, len, windowStartNs, windowEndNs);
     block.data.reserve(static_cast<size_t>(len));
     for (int i = 0; i < len; ++i) {
+        if (!keep[i]) {
+            continue;
+        }
         unsigned payloadSize = 0;
         void *payload = BuildMethodPayload(data[i].timestamp, static_cast<unsigned long>(data[i].address),
             0, data[i].tid, data[i].cpu, data[i].isRet, data[i].comm, "[kernel]",
@@ -1408,10 +1464,7 @@ int UTraceEnable(int pd)
         return ret;
     }
 
-    int userRet = EnableUserTrace(pd);
-    if (userRet != 0) {
-        return userRet;
-    }
+    // Kernel tracing encloses both user backends, including their enable/disable gaps.
     int kernelRet = KernelTraceManager::GetInstance().Enable(kernelSession->kernelPd);
     if (kernelRet != 0) {
         int err = Perrorno();
@@ -1420,10 +1473,23 @@ int UTraceEnable(int pd)
         KernelTraceManager::GetInstance().Close(kernelPd);
         EraseKernelTraceSession(pd);
         WarnOptionalKernelTraceFailure("enable", err, errMsg);
-        return 0;
+        return EnableUserTrace(pd);
     }
     kernelSession->windowStartNs = GetMonotonicTimeNs();
     kernelSession->windowEndNs = 0;
+    int userRet = EnableUserTrace(pd);
+    if (userRet != 0) {
+        int userErr = Perrorno();
+        std::string userErrMsg = Perror() == nullptr ? "" : Perror();
+        kernelSession->windowStartNs = 0;
+        kernelSession->windowEndNs = 0;
+        if (KernelTraceManager::GetInstance().Disable(kernelSession->kernelPd) != 0) {
+            KernelTraceManager::GetInstance().Close(kernelSession->kernelPd);
+            EraseKernelTraceSession(pd);
+        }
+        pcerr::New(userErr, userErrMsg);
+        return userRet;
+    }
     return 0;
 }
 
@@ -1435,10 +1501,10 @@ int UTraceDisable(int pd)
     if (kernelSession == nullptr) {
         return DisableUserTrace(pd);
     }
-    if (kernelSession->windowStartNs > 0) {
-        kernelSession->windowEndNs = GetMonotonicTimeNs();
-    }
     if (kernelSession->kernelOnly) {
+        if (kernelSession->windowStartNs > 0) {
+            kernelSession->windowEndNs = GetMonotonicTimeNs();
+        }
         int ret = KernelTraceManager::GetInstance().Disable(kernelSession->kernelPd);
         if (ret != 0) {
             int error = Perrorno();
@@ -1448,12 +1514,15 @@ int UTraceDisable(int pd)
         return ret;
     }
 
-    int kernelRet = KernelTraceManager::GetInstance().Disable(kernelSession->kernelPd);
-    int kernelErr = Perrorno();
-    std::string kernelErrMsg = Perror() == nullptr ? "" : Perror();
     int userRet = DisableUserTrace(pd);
     int userErr = Perrorno();
     std::string userErrMsg = Perror() == nullptr ? "" : Perror();
+    if (kernelSession->windowStartNs > 0) {
+        kernelSession->windowEndNs = GetMonotonicTimeNs();
+    }
+    int kernelRet = KernelTraceManager::GetInstance().Disable(kernelSession->kernelPd);
+    int kernelErr = Perrorno();
+    std::string kernelErrMsg = Perror() == nullptr ? "" : Perror();
     if (kernelRet != 0) {
         int kernelPd = kernelSession->kernelPd;
         KernelTraceManager::GetInstance().Close(kernelPd);
@@ -1522,14 +1591,16 @@ int UTraceRead(int pd, struct UTraceData **traceData)
     }
 
     KernelUTraceBlock kernelBlock;
-    AppendKernelTraceData(kernelBlock, kernelData, kernelLen);
+    AppendKernelTraceData(kernelBlock, kernelData, kernelLen,
+        kernelSession->windowStartNs, kernelSession->windowEndNs);
     int mergedKernelLen = static_cast<int>(kernelBlock.data.size());
     UTraceData *kernelTraceData = kernelBlock.data.empty() ? nullptr : kernelBlock.data.data();
     int mergedLen = 0;
     TraceMergeInputStats finalStats;
+    // Kernel events were selected as whole calls; do not clip individual endpoints again.
     UTraceData *merged = MergeTraceData(userData, userLen, nullptr, 0, kernelTraceData, mergedKernelLen,
-        kernelSession->windowStartNs, kernelSession->windowEndNs, false, &mergedLen, &finalStats);
-    stats.kernelInput = finalStats.kernelInput;
+        0, 0, false, &mergedLen, &finalStats);
+    stats.kernelInput = kernelLen;
     stats.kernelKept = finalStats.kernelKept;
 
     for (UTraceData &event : kernelBlock.data) {
