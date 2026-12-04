@@ -29,6 +29,23 @@ set(CMAKE_EXE_LINKER_FLAGS_RELEASE " -Wl,-z,relro,-z,now,-z,noexecstack -pie -s"
 set(THIRD_PARTY ${PROJECT_TOP_DIR}/third_party)
 add_compile_options(-w) # 调试阶段先去除告警
 
+# 发布要求:静态链接 libstdc++/libgcc,产物不依赖目标机 gcc 版本的运行时库,
+# 避免低版本(如 gcc 4.8.5/glibc 2.17)环境因 libstdc++.so.6 版本过低无法加载。
+# 默认 OFF,保持普通开发/测试构建与以前一致的动态链接行为;
+# 发布构建由 build.sh 在 release=true 时显式传 -DLIBKPERF_STATIC_RUNTIME=ON 开启。
+# 仅在编译器提供静态库(libstdc++.a)时生效,否则告警并保持动态链接。
+option(LIBKPERF_STATIC_RUNTIME "Statically link libstdc++ and libgcc into libkperf/libsym" OFF)
+if (LIBKPERF_STATIC_RUNTIME)
+    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.a
+        OUTPUT_VARIABLE _LIBCXX_STATIC_A OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if (EXISTS "${_LIBCXX_STATIC_A}" AND IS_ABSOLUTE "${_LIBCXX_STATIC_A}")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -static-libgcc -static-libstdc++")
+        set(CMAKE_EXE_LINKER_FLAGS    "${CMAKE_EXE_LINKER_FLAGS}    -static-libgcc -static-libstdc++")
+    else ()
+        message(WARNING "static libstdc++ (libstdc++.a) not found, "
+            "artifacts keep a dynamic libstdc++ dependency; install libstdc++-static for release builds")
+    endif ()
+endif ()
 
 add_library(elf_static STATIC IMPORTED)
 set_property(TARGET elf_static PROPERTY IMPORTED_LOCATION ${THIRD_PARTY}/local/elfin-parser/libelf++.a)

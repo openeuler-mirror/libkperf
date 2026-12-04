@@ -8,3 +8,6 @@ target
 .build
 /_build
 /third_party/local
+build.log
+/tools/bin
+/tools/build

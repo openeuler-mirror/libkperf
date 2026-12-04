@@ -204,6 +204,51 @@ bash build.sh install_path=/path/to/install asan=true
 bash build.sh install_path=/path/to/install utrace=true
 ```
 
+#### 发布二进制（低 glibc 兼容）
+
+`output/` 与 `tools/bin/` 需要作为二进制发布到 `gcc-4.8.5` / `glibc-2.17`
+及更高版本环境。glibc 符号版本在链接时确定，因此发布产物**必须在旧 glibc
+环境（如 CentOS 7 容器）中构建**，在高版本环境（如 openEuler 24.03, glibc 2.38）
+中编译出的产物会依赖 `GLIBC_2.38` 等新符号，无法在低版本环境运行。
+
+一键发布构建（自动构建 CentOS 7 容器并在其中编译）：
+
+```shell
+bash build/release.sh
+```
+
+该流程会依次执行：
+
+1. 在 CentOS 7 (glibc 2.17) 容器中运行 `build.sh` 与 `tools/build_tools.sh`,
+   保证链接到的 glibc 符号版本不高于 2.17；
+2. 静态链接 `libstdc++`/`libgcc`,产物不再依赖目标机的 gcc 运行时库版本
+   (`output/lib/libkperf.so`、`libsym.so` 与 `tools/bin` 下工具均适用)。
+
+> 静态链接仅由发布流程（`release=true`）开启，普通 `bash build.sh`
+> 开发/测试构建保持默认的动态链接 `libstdc++`，与旧行为一致。
+
+发布前可用门禁校验产物（可选），扫描 `output/lib` 与 `tools/bin` 下所有
+动态产物,任一产物需要的最高 `GLIBC_*` 版本超过门限(默认 `2.17`)即失败：
+
+```shell
+bash build.sh release=true                 # 编译并校验,缺省门限 GLIBC_2.17
+bash build.sh release=true glibc_max=2.28  # 自定义门限,如放到 openEuler 20.03 环境
+bash build/check_glibc.sh --max 2.17       # 仅校验已有产物
+```
+
+说明：
+
+- 发布构建容器使用阿里云 `centos-altarch` 镜像（aarch64 官方内容的归档镜像）
+  与 EPEL 7 归档源，需要构建机可访问阿里云/archives.fedoraproject.org；
+  网络环境不同时可自行修改 `build/release/Dockerfile` 中的 `baseurl`。
+- 发布构建**只能在 aarch64（鲲鹏）主机上执行**：产物以鲲鹏为目标，yum 源为
+  aarch64-only；`Dockerfile` 通过 `FROM centos:7@sha256:...` 按 digest 锁定
+  aarch64 镜像（兼容旧版 docker 18.x 不支持 `--platform` 的情况），
+  `release.sh` 也会在非 aarch64 主机上提前报错，避免拉错镜像。
+- `tools/bin` 下的工具通过相对 RPATH (`$ORIGIN/../../output/lib`, `case/` 下为
+  `$ORIGIN/../../../output/lib`) 定位库文件,发布时 `output/` 与 `tools/` 目录
+  保持同级相对布局即可,无需设置 `LD_LIBRARY_PATH`。
+
 #### Python 包
 
 | 选项 | 默认值 | 说明 |

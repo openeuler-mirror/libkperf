@@ -1,7 +1,20 @@
 cmake_minimum_required (VERSION 3.12.0)
 set(CMAKE_CXX_STANDARD 14)
 
+# 发布要求:使用相对 RPATH($ORIGIN) 查找 output/lib 下的 libkperf.so/libsym.so,
+# 不写死构建机绝对路径。发布时 output/ 与 tools/ 保持同级相对布局;
+# tools/bin 下工具用 $ORIGIN/../../output/lib, tools/bin/case 下用 $ORIGIN/../../../output/lib
+set(CMAKE_INSTALL_RPATH "\$ORIGIN/../../output/lib")
+set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+
 project(libkperf_tools)
+
+# 静态链接 libstdc++/libgcc,不依赖目标机 gcc 运行时库版本;仅在静态库可用时生效
+execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.a
+    OUTPUT_VARIABLE _LIBCXX_STATIC_A OUTPUT_STRIP_TRAILING_WHITESPACE)
+if (EXISTS "${_LIBCXX_STATIC_A}" AND IS_ABSOLUTE "${_LIBCXX_STATIC_A}")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static-libgcc -static-libstdc++")
+endif ()
 
 set(TOOLS_BIN_DIR "${CMAKE_CURRENT_LIST_DIR}/bin")
 file(MAKE_DIRECTORY "${TOOLS_BIN_DIR}")
