@@ -66,3 +66,6 @@ docker run --rm "${USER_ARGS[@]}" \
     -e HOME=/work \
     "${IMAGE}" \
     bash -c "rm -rf build bin && bash build_tools.sh"
+
+echo "== packaging release archive =="
+bash "${PROJECT_DIR}/build/package.sh"

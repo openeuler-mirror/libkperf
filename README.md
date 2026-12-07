@@ -222,7 +222,9 @@ bash build/release.sh
 1. 在 CentOS 7 (glibc 2.17) 容器中运行 `build.sh` 与 `tools/build_tools.sh`,
    保证链接到的 glibc 符号版本不高于 2.17；
 2. 静态链接 `libstdc++`/`libgcc`,产物不再依赖目标机的 gcc 运行时库版本
-   (`output/lib/libkperf.so`、`libsym.so` 与 `tools/bin` 下工具均适用)。
+   (`output/lib/libkperf.so`、`libsym.so` 与 `tools/bin` 下工具均适用)；
+3. 自动调用 `build/package.sh` 打包，生成
+   `libkperf-aarch64-<日期>-<8位commit>.tar.gz`，一步出包。
 
 > 静态链接仅由发布流程（`release=true`）开启，普通 `bash build.sh`
 > 开发/测试构建保持默认的动态链接 `libstdc++`，与旧行为一致。
@@ -248,6 +250,40 @@ bash build/check_glibc.sh --max 2.17       # 仅校验已有产物
 - `tools/bin` 下的工具通过相对 RPATH (`$ORIGIN/../../output/lib`, `case/` 下为
   `$ORIGIN/../../../output/lib`) 定位库文件,发布时 `output/` 与 `tools/` 目录
   保持同级相对布局即可,无需设置 `LD_LIBRARY_PATH`。
+
+#### 发布压缩包
+
+发布以 `tar.gz` 压缩包形式分发给用户（Linux 环境保留可执行权限位，不要用
+zip）。`bash build/package.sh` 将 `output/` 与 `tools/` **同级**打包进
+`libkperf/` 顶层目录，生成 `libkperf-aarch64-<日期>-<8位commit>.tar.gz`
+（commit 为当前 HEAD 的 8 位短哈希，便于区分版本；非 git 环境仅含日期）：
+
+```shell
+bash build/package.sh
+```
+
+用户解压后得到如下目录结构（`output/` 与 `tools/` 保持同级，工具经相对
+RPATH 自动定位 `output/lib`，无需设置 `LD_LIBRARY_PATH`）：
+
+```
+libkperf/
+├── output/
+│   ├── include/                 # 头文件（二次开发用）
+│   └── lib/                     # libkperf.so/.a、libsym.so/.a
+└── tools/
+    └── bin/
+        ├── pmu_perfdata pmu_datasrc cache_collect pmu_hotspot ddr_bandwidth
+        └── case/                # 案例工具（blocked_sample_case 等）
+```
+
+运行示例：
+
+```shell
+tar -xzf libkperf-aarch64-YYYYMMDD.tar.gz
+cd libkperf
+./tools/bin/pmu_perfdata            # tools/bin 下工具
+./tools/bin/case/blocked_sample_case # case/ 子目录下工具
+```
 
 #### Python 包
 

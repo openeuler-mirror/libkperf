@@ -11,3 +11,4 @@ target
 build.log
 /tools/bin
 /tools/build
+/libkperf-aarch64-*.tar.gz
