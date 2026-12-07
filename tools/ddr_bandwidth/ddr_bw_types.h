@@ -17,11 +17,25 @@ struct PcieBytes {
 
 constexpr double BYTES_PER_MIB = 1024.0 * 1024.0;
 
+struct InstBwStat {
+    uint64_t readSamples = 0;
+    uint64_t writeSamples = 0;
+    double attributedReadBytes = 0.0;
+    double attributedWriteBytes = 0.0;
+};
+
+using InstSampleCounts = std::unordered_map<std::string, std::map<unsigned long, uint64_t>>;
+
 struct FuncBwStat {
     int pid = 0;
     std::string funcName;
     std::string moduleName;
     std::string funcKey;
+    unsigned long functionPc = 0;       // Runtime function entry (Address column).
+    unsigned long functionAddr = 0;     // ELF virtual address used by objdump.
+    unsigned long functionEnd = 0;      // Exclusive ELF function end.
+    std::string modulePath;             // Host-accessible path, including container mount point.
+    std::map<unsigned long, InstBwStat> instructions;
     uint64_t readWeight = 0;
     uint64_t writeWeight = 0;
     uint64_t readSamples = 0;
@@ -37,6 +51,8 @@ struct IntervalWeights {
     bool valid = true;
     std::unordered_map<std::string, uint64_t> funcReadSamples;
     std::unordered_map<std::string, uint64_t> funcWriteSamples;
+    InstSampleCounts instReadSamples;
+    InstSampleCounts instWriteSamples;
     uint64_t targetReadSamples = 0;
     uint64_t targetWriteSamples = 0;
     uint64_t kernelReadSamples = 0;
@@ -62,6 +78,8 @@ struct WindowRecord {
     double residualWriteBytes = 0.0;
     std::unordered_map<std::string, uint64_t> funcReadSamples;
     std::unordered_map<std::string, uint64_t> funcWriteSamples;
+    InstSampleCounts instReadSamples;
+    InstSampleCounts instWriteSamples;
     uint64_t targetReadSamples = 0;
     uint64_t targetWriteSamples = 0;
     uint64_t kernelReadSamples = 0;
@@ -69,6 +87,7 @@ struct WindowRecord {
     uint64_t systemReadSamples = 0;
     uint64_t systemWriteSamples = 0;
     std::unordered_map<std::string, uint64_t> effectiveFuncWriteSamples;
+    InstSampleCounts effectiveInstWriteSamples;
     uint64_t effectiveTargetWriteSamples = 0;
     uint64_t effectiveKernelWriteSamples = 0;
     uint64_t effectiveSystemWriteSamples = 0;
@@ -130,6 +149,7 @@ struct SpeContribution {
     bool read = false;
     bool write = false;
     std::string funcKey;
+    unsigned long pc = 0;
 };
 
 struct CollectionTiming {
@@ -188,6 +208,7 @@ struct AttributionTotals {
 };
 
 struct BwContext {
+    bool instructionLevel = false;
     std::unordered_map<std::string, FuncBwStat> funcStats;
     std::vector<WindowRecord> windows;
     SpeTotals spe;

@@ -187,11 +187,85 @@ BDF 存在但 PCIe PMU 无法打开、启用或完成 baseline 时仅输出告�
     --period N         SPE sample period，默认 2048，不是毫秒
     --min-latency N    SPE 最小延迟过滤阈值（cycles），默认 0
     --top N            输出 Top N 函数，默认 20；全局模式也限制进程表行数
+    --level func|inst  展示粒度，默认 func；inst 展示函数内完整反汇编及指令级带宽
+    --source           在 --level inst 中增加源码列；需要调试信息及可访问的匹配源码
     --pcie-bdf BDF     指定 PCIe BDF，可重复
     --debug            输出聚合 timing、SPE 配置/pipeline/event 和窗口健康统计
 ```
 
 ## 输出结果说明
+
+### 指令级视图
+
+```bash
+sudo tools/bin/ddr_bandwidth -p 12345 -d 10 --level inst --top 3
+```
+
+不指定 `--level` 或指定 `--level func` 时，保持函数汇总表。`--level inst` 在同一次采集结束后，
+按函数总带宽从高到低展示 Top N 函数；每个函数内部按运行时指令地址升序展示完整反汇编，
+包括没有 SPE 样本的指令。`--top` 限制函数数，不限制函数内部的指令数。此模式不保存采集数据。
+
+```text
+PID: 12345  Function: CopyData
+Module: /opt/app/libwork.so
+Read BW: 850.00  Write BW(est*): 420.00  Total: 1270.00 MiB/s
+
+       Read BW  Write BW(est*)  Address               Offset        Instruction
+       (MiB/s)         (MiB/s)
+
+             -               -  0x400800              +0x0          mov x3, #0
+        520.30               -  0x400804              +0x4          ldr x4, [x0, x3]
+        329.70               -  0x400808              +0x8          ldr x5, [x0, x3]
+             -          420.00  0x40080c              +0xc          str x4, [x1, x3]
+             -               -  0x400810              +0x10         ret
+```
+
+示例数值仅用于说明格式。Address 是运行时 PC，Offset 是距当前函数入口的字节偏移。
+指令 Read/Write BW 使用与函数相同的归因窗口、system-wide 分母、目标样本门槛和时间分母；
+Write 同样使用当前及前两个有效 SPE 窗口。门槛仍按目标样本总数判断，不要求每条指令单独达到门槛。
+各指令的归因字节数之和等于所属函数的归因字节数（可能存在浮点及显示舍入差异）。
+指令视图不展示 Read samples / Store samples；样本仍在内部用于归因。原函数级汇总表保持不变。
+`-` 表示该指令没有该方向的正向归因结果，不代表它在实际执行中没有访存。
+DDRC 不可用时，指令视图与函数视图一样使用 SPE 操作率估计，单位为 Mops/s，不显示为字节带宽。
+
+完整反汇编需要 PATH 中可解析目标架构的 `objdump`、可访问的对应模块文件及有效函数地址范围，
+不要求源码或 DWARF 调试信息。PIE/共享库会将 ELF 地址和分支目标重定位到运行时地址，
+再与样本关联；指令操作数保留数字目标地址，不显示 objdump 的目标符号标签。
+容器模块优先使用符号解析得到的挂载路径。进程退出导致容器路径失效、模块被删除、
+JIT 代码没有对应 ELF、函数符号缺失或 objdump 不可用时，会说明反汇编不可用，
+并保留已采样地址及其带宽，Instruction 显示 `[instruction unavailable]`。
+
+### 源码列
+
+```bash
+sudo tools/bin/ddr_bandwidth -p 12345 -d 10 --level inst --source --top 3
+```
+
+`--source` 仅与 `--level inst` 一起使用；未指定时保持纯汇编输出。
+在原有应用编译选项中增加 `-g` 并保留调试信息，可继续使用 `-O2`/`-O3`。
+匹配的源码文件必须在查看时可访问，通常是 DWARF 中记录的编译路径；源码文本不能从机器码恢复。
+容器模块会尝试通过对应的模块挂载根目录查找绝对源码路径。
+
+该视图在 Instruction 右侧增加 Source 列，格式为 `行号 | 源码`，与对应汇编指令在同一行。
+每个函数内，同一文件的同一源码行仅显示在它首次对应的指令行；后续对应指令的 Source 列留空。
+按 DWARF 的实际 PC 映射选取源码行，不把函数签名等附带上下文放到不对应的指令行。
+优化或内联可能使源码行号跳跃，汇编仍按指令地址排序。不同位置的相同代码文本不会被合并。
+文件路径仅在函数标题之后显示一次；涉及多个文件时，以 Source[1]、Source[2] 标识路径，
+并在相应源码列前加 `[1]`、`[2]`，避免相同行号产生歧义。
+不额外输出独立源码块、不增加指令行之间的源码行，也不修改带宽归因算法。
+
+```text
+Read BW  Write BW(est*)  Address     Offset  Instruction            Source
+      -               -  0x402688    +0x18   cbz w4, 4026d0         219 | for (unsigned i = 0; i < bits; ++i) {
+      -               -  0x40268c    +0x1c   mov x2, x5
+      -               -  0x402690    +0x20   mov w1, #0x0
+```
+
+为兼容 PIE/共享库，源码按 ELF 地址从 DWARF 解析，再关联到运行时 PC；
+采集期间仍不加载 DWARF，额外解析只在采集结束后的 Top N 函数展示阶段进行。
+需要支持 `-S`、`-l` 和 `--source-comment` 的 GNU objdump。
+缺少调试信息、源码文件或所需 objdump 功能时，会提示 `Source text unavailable`，并继续显示汇编。
+不增加采集数据或源码持久化存储。
 
 函数级结果示例：
 

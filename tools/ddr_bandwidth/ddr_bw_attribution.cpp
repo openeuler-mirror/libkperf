@@ -13,7 +13,7 @@ static uint64_t OtherUserSamples(uint64_t systemSamples,
 }
 
 template <typename Bucket>
-static void AddContribution(Bucket& bucket, const SpeContribution& contribution)
+static void AddContribution(Bucket& bucket, const SpeContribution& contribution, bool instructionLevel)
 {
     if (contribution.read) ++bucket.systemReadSamples;
     if (contribution.write) ++bucket.systemWriteSamples;
@@ -28,12 +28,14 @@ static void AddContribution(Bucket& bucket, const SpeContribution& contribution)
         ++bucket.targetReadSamples;
         if (!contribution.funcKey.empty()) {
             ++bucket.funcReadSamples[contribution.funcKey];
+            if (instructionLevel) ++bucket.instReadSamples[contribution.funcKey][contribution.pc];
         }
     }
     if (contribution.write) {
         ++bucket.targetWriteSamples;
         if (!contribution.funcKey.empty()) {
             ++bucket.funcWriteSamples[contribution.funcKey];
+            if (instructionLevel) ++bucket.instWriteSamples[contribution.funcKey][contribution.pc];
         }
     }
 }
@@ -45,11 +47,16 @@ static void ResetAttribution(BwContext& ctx)
     for (auto& entry : ctx.funcStats) {
         entry.second.attributedReadBytes = 0.0;
         entry.second.attributedWriteBytes = 0.0;
+        for (auto& inst : entry.second.instructions) {
+            inst.second.attributedReadBytes = 0.0;
+            inst.second.attributedWriteBytes = 0.0;
+        }
     }
     for (auto& window : ctx.windows) {
         window.attributedReadBytes = 0.0;
         window.attributedWriteBytes = 0.0;
         window.effectiveFuncWriteSamples.clear();
+        window.effectiveInstWriteSamples.clear();
         window.effectiveTargetWriteSamples = 0;
         window.effectiveKernelWriteSamples = 0;
         window.effectiveSystemWriteSamples = 0;
@@ -76,6 +83,11 @@ static void BuildEffectiveWriteSamples(BwContext& ctx)
             current.effectiveSystemWriteSamples += source.systemWriteSamples;
             for (const auto& entry : source.funcWriteSamples) {
                 current.effectiveFuncWriteSamples[entry.first] += entry.second;
+            }
+            for (const auto& entry : source.instWriteSamples) {
+                for (const auto& inst : entry.second) {
+                    current.effectiveInstWriteSamples[entry.first][inst.first] += inst.second;
+                }
             }
         }
     }
@@ -135,6 +147,14 @@ static void FinalizeReadAttribution(BwContext& ctx, uint64_t minSamples)
                 static_cast<double>(entry.second) /
                 static_cast<double>(window.systemReadSamples);
             ctx.funcStats[entry.first].attributedReadBytes += bytes;
+            auto instructions = window.instReadSamples.find(entry.first);
+            if (instructions != window.instReadSamples.end()) {
+                for (const auto& inst : instructions->second) {
+                    ctx.funcStats[entry.first].instructions[inst.first].attributedReadBytes +=
+                        window.residualReadBytes * static_cast<double>(inst.second) /
+                        static_cast<double>(window.systemReadSamples);
+                }
+            }
             ctx.attribution.readBytes += bytes;
             attributedInWindow += bytes;
         }
@@ -206,6 +226,14 @@ static void FinalizeWriteAttribution(BwContext& ctx, uint64_t minSamples)
                 static_cast<double>(entry.second) /
                 static_cast<double>(window.effectiveSystemWriteSamples);
             ctx.funcStats[entry.first].attributedWriteBytes += bytes;
+            auto instructions = window.effectiveInstWriteSamples.find(entry.first);
+            if (instructions != window.effectiveInstWriteSamples.end()) {
+                for (const auto& inst : instructions->second) {
+                    ctx.funcStats[entry.first].instructions[inst.first].attributedWriteBytes +=
+                        window.residualWriteBytes * static_cast<double>(inst.second) /
+                        static_cast<double>(window.effectiveSystemWriteSamples);
+                }
+            }
             ctx.attribution.writeBytes += bytes;
             attributedInWindow += bytes;
         }
@@ -248,7 +276,7 @@ bool BucketSpeContribution(BwContext& ctx, SpeWindowState& state,
     }
 
     if (timestampNs >= state.openStartNs) {
-        AddContribution(state.open, contribution);
+        AddContribution(state.open, contribution, ctx.instructionLevel);
         return true;
     }
 
@@ -264,6 +292,6 @@ bool BucketSpeContribution(BwContext& ctx, SpeWindowState& state,
     }
 
     ++ctx.speTimestamps.late;
-    AddContribution(*window, contribution);
+    AddContribution(*window, contribution, ctx.instructionLevel);
     return true;
 }

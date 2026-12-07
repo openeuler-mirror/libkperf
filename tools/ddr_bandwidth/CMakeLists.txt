@@ -2,6 +2,7 @@ option(LIBKPERF_BUILD_DDR_BW_BIN "Build ddr_bandwidth executable" ON)
 
 add_library(ddr_bw_core STATIC
     "${CMAKE_CURRENT_LIST_DIR}/ddr_bw_cli.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/ddr_bw_inst.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ddr_bw_pmu.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ddr_bw_collection.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/ddr_bw_attribution.cpp"

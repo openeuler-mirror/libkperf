@@ -38,6 +38,8 @@ static const struct option LONG_OPS[] = {
     {"debug", no_argument, nullptr, 1005},
     {"spe-read-interval", required_argument, nullptr, 1006},
     {"min-samples", required_argument, nullptr, 1007},
+    {"level", required_argument, nullptr, 1008},
+    {"source", no_argument, nullptr, 1009},
     {"help", no_argument, nullptr, 'h'},
     {nullptr, 0, nullptr, 0}
 };
@@ -135,6 +137,8 @@ void PrintHelp()
         "      --period <n>                 SPE sampling period (default: 2048; not milliseconds)\n"
         "      --min-latency <n>            Minimum latency filter in cycles (default: 0)\n"
         "      --top <n>                    Show top N functions (default: 20)\n"
+        "      --level <func|inst>          Function summary or annotated instructions (default: func)\n"
+        "      --source                    Show a source column beside --level inst assembly (requires -g)\n"
         "      --pcie-bdf <bdf>             Collect only this PCIe BDF (repeatable; default: all)\n"
         "      --debug                      Print aggregate timing, SPE pipeline and health diagnostics\n"
         "  -h, --help                       Show this help\n\n"
@@ -220,6 +224,16 @@ bool ParseArgs(int argc, char** argv, ArgsContext& act)
                 act.minSamples = val;
                 break;
             }
+            case 1008:
+                if (strcmp(optarg, "func") != 0 && strcmp(optarg, "inst") != 0) {
+                    cerr << "Error: --level must be 'func' or 'inst'.\n";
+                    return false;
+                }
+                act.instructionLevel = strcmp(optarg, "inst") == 0;
+                break;
+            case 1009:
+                act.showSource = true;
+                break;
             case 'h':
                 PrintHelp();
                 return false;
@@ -227,6 +241,11 @@ bool ParseArgs(int argc, char** argv, ArgsContext& act)
                 PrintHelp();
                 return false;
         }
+    }
+
+    if (act.showSource && !act.instructionLevel) {
+        cerr << "Error: --source requires --level inst.\n";
+        return false;
     }
 
     if (act.systemWide && !act.pids.empty()) {
@@ -271,12 +290,6 @@ static bool ValidateTargetPids(const vector<int>& pids)
         return false;
     }
     return true;
-}
-
-static string ShortenLeft(const string& value, size_t width)
-{
-    if (value.size() <= width) return value;
-    return value.substr(0, width - 3) + "...";
 }
 
 static string ShortenRight(const string& value, size_t width)
@@ -325,11 +338,23 @@ static void PrintFunctionTable(BwContext& ctx, bool calibrated,
         return lhs.funcKey < rhs.funcKey;
     });
 
-    constexpr int FUNC_WIDTH = 72;
+    if (act.instructionLevel) {
+        PrintInstructionTable(stats, calibrated, durationSec, act.topN, act.showSource);
+        return;
+    }
+
+    int funcWidth = 72;
+    int widthRows = 0;
+    for (const auto& stat : stats) {
+        if (widthRows >= act.topN) break;
+        if (stat.totalRate <= 0.0 && stat.readSamples == 0 && stat.writeSamples == 0) continue;
+        funcWidth = max(funcWidth, static_cast<int>(stat.funcName.size()));
+        ++widthRows;
+    }
     constexpr int MODULE_WIDTH = 45;
     constexpr int PID_WIDTH = 12;
     constexpr int COLUMN_COUNT = 8;
-    const int tableWidth = PID_WIDTH + FUNC_WIDTH + MODULE_WIDTH +
+    const int tableWidth = PID_WIDTH + funcWidth + MODULE_WIDTH +
         RATE_CELL_WIDTH * 5 + TABLE_COLUMN_GAP_WIDTH * (COLUMN_COUNT - 1);
 
     cout << string(tableWidth, '=') << "\n"
@@ -340,7 +365,7 @@ static void PrintFunctionTable(BwContext& ctx, bool calibrated,
                                   : "SPE MEMORY OPERATION ESTIMATES BY USER FUNCTION")) << "\n"
          << string(tableWidth, '=') << "\n"
          << left << setw(PID_WIDTH) << "PID"
-         << TABLE_COLUMN_GAP << setw(FUNC_WIDTH) << "Function"
+         << TABLE_COLUMN_GAP << setw(funcWidth) << "Function"
          << TABLE_COLUMN_GAP << setw(MODULE_WIDTH) << "Module"
          << right << TABLE_COLUMN_GAP << setw(RATE_CELL_WIDTH)
          << (calibrated ? "Read BW" : "Read loads")
@@ -351,7 +376,7 @@ static void PrintFunctionTable(BwContext& ctx, bool calibrated,
          << TABLE_COLUMN_GAP << setw(RATE_CELL_WIDTH) << "Read samples"
          << TABLE_COLUMN_GAP << setw(RATE_CELL_WIDTH) << "Store samples" << "\n"
          << left << setw(PID_WIDTH) << ""
-         << TABLE_COLUMN_GAP << setw(FUNC_WIDTH) << ""
+         << TABLE_COLUMN_GAP << setw(funcWidth) << ""
          << TABLE_COLUMN_GAP << setw(MODULE_WIDTH) << ""
          << right << TABLE_COLUMN_GAP << setw(RATE_CELL_WIDTH)
          << (calibrated ? "(MiB/s)" : "(Mops/s)")
@@ -369,8 +394,7 @@ static void PrintFunctionTable(BwContext& ctx, bool calibrated,
         if (stat.totalRate <= 0.0 && stat.readSamples == 0 && stat.writeSamples == 0) continue;
 
         cout << left << setw(PID_WIDTH) << stat.pid
-             << TABLE_COLUMN_GAP << setw(FUNC_WIDTH)
-             << ShortenLeft(stat.funcName, FUNC_WIDTH - 2)
+             << TABLE_COLUMN_GAP << setw(funcWidth) << stat.funcName
              << TABLE_COLUMN_GAP << setw(MODULE_WIDTH)
              << ShortenRight(stat.moduleName, MODULE_WIDTH - 2)
              << right << fixed << setprecision(2);
@@ -782,3 +806,4 @@ int ddr_bw_run(int argc, char** argv)
     StopLaunchedApp(act.pid, act.isLaunch);
     return ret;
 }
+

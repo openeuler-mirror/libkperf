@@ -312,6 +312,7 @@ void ProcessSpeChunk(PmuData* data, int len, BwContext& ctx,
         contribution.kernel = isKernel;
         contribution.read = accountRead;
         contribution.write = accountWrite;
+        contribution.pc = sample.pc;
         if (IsOutsideCollectionRange(windows, record.ts)) {
             BucketSpeContribution(ctx, windows, contribution);
             if (decode != nullptr) ++decode->bucketRejected;
@@ -331,6 +332,12 @@ void ProcessSpeChunk(PmuData* data, int len, BwContext& ctx,
         string funcKey;
         if (isTargetUser) {
             funcKey = to_string(sample.pid) + ':' + funcName + "@" + moduleName;
+            if (ctx.instructionLevel) {
+                // Keep distinct same-name symbols/mappings separate in annotation mode.
+                const unsigned long entry = sample.hasSym && sample.sym->offset <= sample.pc
+                    ? sample.pc - sample.sym->offset : sample.pc;
+                funcKey += ':' + to_string(entry);
+            }
         }
         contribution.funcKey = funcKey;
         if (!BucketSpeContribution(ctx, windows, contribution)) {
@@ -367,6 +374,25 @@ void ProcessSpeChunk(PmuData* data, int len, BwContext& ctx,
             stat.moduleName = moduleName;
             stat.funcKey = funcKey;
             stat.pid = sample.pid;
+            if (ctx.instructionLevel) {
+                stat.functionPc = sample.pc;
+                stat.modulePath = moduleName;
+                if (sample.hasSym) {
+                    const auto& sym = *sample.sym;
+                    if (sym.offset <= sample.pc) stat.functionPc = sample.pc - sym.offset;
+                    if (sym.offset <= sym.codeMapAddr) {
+                        stat.functionAddr = sym.codeMapAddr - sym.offset;
+                        stat.functionEnd = sym.codeMapEndAddr;
+                    }
+                    if (sym.mntPoint != nullptr) stat.modulePath = string(sym.mntPoint) + '/' + moduleName;
+                }
+            }
+        }
+
+        if (ctx.instructionLevel) {
+            auto& inst = stat.instructions[sample.pc];
+            if (accountRead) ++inst.readSamples;
+            if (accountWrite) ++inst.writeSamples;
         }
 
         if (accountRead) {

@@ -325,6 +325,8 @@ static size_t SealWindow(BwContext& ctx, SpeWindowState& windows,
 
     window.funcReadSamples = move(windows.open.funcReadSamples);
     window.funcWriteSamples = move(windows.open.funcWriteSamples);
+    window.instReadSamples = move(windows.open.instReadSamples);
+    window.instWriteSamples = move(windows.open.instWriteSamples);
     window.targetReadSamples = windows.open.targetReadSamples;
     window.targetWriteSamples = windows.open.targetWriteSamples;
     window.kernelReadSamples = windows.open.kernelReadSamples;
@@ -797,6 +799,7 @@ int RunDdrBandwidthCollection(ArgsContext& act, volatile sig_atomic_t* stopReque
     }
 
     BwContext ctx;
+    ctx.instructionLevel = act.instructionLevel;
     CollectionHealth health;
     CollectionHealth* healthPtr = &health;
 
