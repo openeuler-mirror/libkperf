@@ -35,6 +35,10 @@ BPF=false
 LBR_DRIVER=false
 # ASAN
 ASAN=false
+# Release gate: verify artifacts are usable on low-glibc environments.
+RELEASE=false
+# Maximum allowed GLIBC_* version for release artifacts (CentOS 7 / gcc 4.8.5 = 2.17).
+GLIBC_MAX=2.17
 
 UTRACE=false
 
@@ -88,6 +92,12 @@ for arg in "$@"; do
             ;;
         asan=*)
             ASAN="${arg#*=}"
+            ;;
+        release=*)
+            RELEASE="${arg#*=}"
+            ;;
+        glibc_max=*)
+            GLIBC_MAX="${arg#*=}"
             ;;
         elf_llvm=*)
             ELF_LLVM="${arg#*=}"
@@ -228,6 +238,12 @@ build_libkperf()
             "-DCAMKE_CXX_FLASG=-fsanitize=address -fno-omit-frame-pointer"
             "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address"
             "-DCAMKE_SHARED_LINKPER_FLAGS=-fsanitize=address"
+            "-DLIBKPERF_STATIC_RUNTIME=OFF"
+       )
+    fi
+    if [ "${RELEASE}" = "true" ] && [ "${ASAN}" != "true" ];then
+       CMAKE_ARGS+=(
+            "-DLIBKPERF_STATIC_RUNTIME=ON"
        )
     fi
     if [ "${UTRACE}" = "true" ];then
@@ -303,6 +319,9 @@ main() {
     build_libkperf
     build_test
     merge_libsym
+    if [ "${RELEASE}" = "true" ]; then
+        bash "${PROJECT_DIR}/build/check_glibc.sh" --max "${GLIBC_MAX}"
+    fi
 }
 
 # bash build.sh test=true installPath=/home/ build_type=Release .The last three settings are optional.

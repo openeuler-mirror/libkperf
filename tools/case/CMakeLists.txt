@@ -7,6 +7,8 @@ foreach(src ${EXAMPLE_SRCS})
   get_filename_component(name "${src}" NAME_WE)
   set(target "${name}")
   set(CMAKE_BUILD_TYPE Debug)
+  # case 下二进制位于 tools/bin/case,tools 与 output 同级,比 tools/bin 下的工具多一级
+  set(CMAKE_INSTALL_RPATH "\$ORIGIN/../../../output/lib")
   add_executable("${target}" "${src}")
   target_link_libraries("${target}" PRIVATE tools_deps)
   target_compile_options("${target}" PRIVATE -g)
