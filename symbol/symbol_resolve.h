@@ -67,6 +67,7 @@ namespace KUNPENG_SYM {
     public:
         explicit ParserElf(const ELF &elf) : elf(elf){};
         ELF_SYM *FindSymbol(unsigned long addr);
+        unsigned long GetSymEndAddr(const ELF_SYM *sym);
         void Emplace(unsigned long addr, const ELF_SYM &elfSym);
     private:
         ELF elf;

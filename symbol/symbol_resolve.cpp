@@ -321,10 +321,33 @@ ELF_SYM* ParserElf::FindSymbol(unsigned long addr)
         return nullptr;
     }
     --it;
-    if(addr > it->first + it->second.get_data().size) {
+    if(addr > GetSymEndAddr(&it->second)) {
         return nullptr;
     }
     return &it->second;
+}
+
+unsigned long ParserElf::GetSymEndAddr(const ELF_SYM *sym)
+{
+    auto &data = sym->get_data();
+    if (data.size != 0) {
+        return data.value + data.size;
+    }
+
+    if (data.shnxd == elf::shn::undef || data.shnxd >= elf::shn::loproc) {
+        return data.value;
+    }
+
+    auto &sec = elf.get_section(static_cast<unsigned>(data.shnxd));
+    if (!sec.valid()) {
+        return data.value;
+    }
+    unsigned long secEnd = sec.get_hdr().addr + sec.get_hdr().size;
+    auto nextIt = symTab.upper_bound(data.value);
+    if (nextIt != symTab.cend() && nextIt->first < secEnd) {
+        return nextIt->first;
+    }
+    return secEnd;
 }
 
 void ParserElf::Emplace(unsigned long addr, const ELF_SYM& elfSym)
@@ -386,7 +409,7 @@ void SymbolResolve::SearchElfInfo(ParserElf& myElf, unsigned long addr, struct S
     if (elfSym == nullptr) {
         return;
     }
-    symbol->codeMapEndAddr = elfSym->get_data().value + elfSym->get_data().size;
+    symbol->codeMapEndAddr = myElf.GetSymEndAddr(elfSym);
     *offset = addr - elfSym->get_data().value;
     std::string symName = elfSym->get_name();
     symbol->mangleName = GetCharFromStr(symName);
