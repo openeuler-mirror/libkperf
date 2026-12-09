@@ -202,8 +202,11 @@ bool SymbolizableObjectFile::getNameFromSymbolTable(SymbolRef::Type Type,
   if (SymbolIterator->first.Size != 0 &&
       SymbolIterator->first.Addr + SymbolIterator->first.Size <= Address)
     return false;
-  if (SymbolIterator->first.Size == 0 && SymbolIterator->first.Addr == Address)
-    return false;
+  if (SymbolIterator->first.Size == 0) {
+    auto NextIt = std::next(SymbolIterator);
+    if (NextIt != SymbolMap.end() && Address >= NextIt->first.Addr)
+      return false;
+  }
   Name = SymbolIterator->second.str();
   Addr = SymbolIterator->first.Addr;
   Size = SymbolIterator->first.Size;
@@ -259,7 +262,30 @@ DILineInfo SymbolizableObjectFile::symbolizeCode(uint64_t ModuleOffset,
     if (getNameFromSymbolTable(SymbolRef::ST_Function, ModuleOffset,
                                FunctionName, Start, Size)) {
       LineInfo.FunctionName = FunctionName;
-      LineInfo.CodeEndAddr = Start + Size;
+      if (Size == 0) {
+        uint64_t SecEnd = 0;
+        for (const SectionRef &Sec : Module->sections()) {
+          if (!Sec.isText()) {
+             continue;
+          }
+          uint64_t SecAddr = Sec.getAddress();
+          uint64_t SecSize = Sec.getSize();
+          if (SecAddr <= Start && Start < SecAddr + SecSize) {
+            SecEnd = SecAddr + SecSize;
+            break;
+          }
+        }
+        auto NextIt = Functions.upper_bound({Start, 0});
+        if (NextIt != Functions.end() && (SecEnd == 0 || NextIt->first.Addr <= SecEnd)) {
+          LineInfo.CodeEndAddr = NextIt->first.Addr;
+        } else if (SecEnd != 0) {
+          LineInfo.CodeEndAddr = SecEnd;
+        } else {
+          LineInfo.CodeEndAddr = Start + 4;
+        }
+      } else {
+        LineInfo.CodeEndAddr = Start + Size;
+      }
       LineInfo.Offset = ModuleOffset - Start;
     }
   }
