@@ -292,52 +292,58 @@ jint SetupJvmtiAgent(JavaVM* vm, const char* options, bool isAttach) {
     {
         std::lock_guard<std::mutex> lock(gAgentMutex);
 
-        // 已初始化过（例如重复 Attach），直接幂等返回
         if (gActiveJvmti != nullptr) {
-            return JNI_OK;
-        }
+            jvmti = gActiveJvmti;
+            if (gMapFile) {
+                std::fclose(gMapFile);
+                gMapFile = nullptr;
+            }
+            if (!OpenPerfMapFileLocked()) {
+                return JNI_ERR;
+            }
+        } else {
+            if (vm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK || !jvmti) {
+                std::fprintf(stderr, "Unable to access JVMTI 1.2\n");
+                return JNI_ERR;
+            }
 
-        if (vm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK || !jvmti) {
-            std::fprintf(stderr, "Unable to access JVMTI 1.2\n");
-            return JNI_ERR;
-        }
+            gUnfoldInlined = ParseUnfoldOption(options);
+            if (!OpenPerfMapFileLocked()) {
+                return JNI_ERR;
+            }
 
-        gUnfoldInlined = ParseUnfoldOption(options);
-        if (!OpenPerfMapFileLocked()) {
-            return JNI_ERR;
-        }
+            jvmtiCapabilities potentialCaps = {};
+            jvmti->GetPotentialCapabilities(&potentialCaps);
 
-        jvmtiCapabilities potentialCaps = {};
-        jvmti->GetPotentialCapabilities(&potentialCaps);
+            jvmtiCapabilities caps = {};
+            if (potentialCaps.can_generate_compiled_method_load_events) {
+                caps.can_generate_compiled_method_load_events = 1;
+            }
+            if (potentialCaps.can_get_source_file_name) {
+                caps.can_get_source_file_name = 1;
+            }
+            if (potentialCaps.can_get_line_numbers) {
+                caps.can_get_line_numbers = 1;
+            }
 
-        jvmtiCapabilities caps = {};
-        if (potentialCaps.can_generate_compiled_method_load_events) {
-            caps.can_generate_compiled_method_load_events = 1;
-        }
-        if (potentialCaps.can_get_source_file_name) {
-            caps.can_get_source_file_name = 1;
-        }
-        if (potentialCaps.can_get_line_numbers) {
-            caps.can_get_line_numbers = 1;
-        }
+            if (jvmti->AddCapabilities(&caps) != JVMTI_ERROR_NONE) {
+                std::fprintf(stderr, "Failed to add JVMTI capabilities\n");
+                return JNI_ERR;
+            }
 
-        if (jvmti->AddCapabilities(&caps) != JVMTI_ERROR_NONE) {
-            std::fprintf(stderr, "Failed to add JVMTI capabilities\n");
-            return JNI_ERR;
+            jvmtiEventCallbacks callbacks = {};
+            callbacks.CompiledMethodLoad = &OnCompiledMethodLoad;
+            callbacks.DynamicCodeGenerated = &OnDynamicCodeGenerated;
+            if (jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks)) != JVMTI_ERROR_NONE) {
+                std::fprintf(stderr, "Failed to set JVMTI callbacks\n");
+                return JNI_ERR;
+            }
+
+            jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr);
+            jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_DYNAMIC_CODE_GENERATED, nullptr);
+
+            gActiveJvmti = jvmti;
         }
-
-        jvmtiEventCallbacks callbacks = {};
-        callbacks.CompiledMethodLoad = &OnCompiledMethodLoad;
-        callbacks.DynamicCodeGenerated = &OnDynamicCodeGenerated;
-        if (jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks)) != JVMTI_ERROR_NONE) {
-            std::fprintf(stderr, "Failed to set JVMTI callbacks\n");
-            return JNI_ERR;
-        }
-
-        jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr);
-        jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_DYNAMIC_CODE_GENERATED, nullptr);
-
-        gActiveJvmti = jvmti;
     }
 
     // 在锁外触发历史事件补全，避免回调写文件时获取 gAgentMutex 产生死锁
